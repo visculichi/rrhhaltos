@@ -1712,15 +1712,14 @@ export const App: React.FC = () => {
   };
 
   const calculateScheduleHours = (start: string, end: string) => {
+    if (!start || !end) return '0';
     const [h1, m1] = start.split(':').map(Number);
     const [h2, m2] = end.split(':').map(Number);
-    let startMins = h1 * 60 + m1;
+    const startMins = h1 * 60 + m1;
     let endMins = h2 * 60 + m2;
     if (endMins < startMins) endMins += 1440;
     const totalMinutes = endMins - startMins;
-    const hours = Math.floor(totalMinutes / 60);
-    const minutes = totalMinutes % 60;
-    return `${hours}h ${minutes}m`;
+    return Number.isFinite(totalMinutes) ? String(totalMinutes / 60) : '0';
   };
 
   const checkLateArrival = (checkIn: string | null, scheduledStart: string) => {
