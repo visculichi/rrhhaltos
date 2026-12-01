@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Fingerprint, Check, Loader2, LogOut } from 'lucide-react';
+import { Fingerprint, Loader2, LogOut } from 'lucide-react';
 
 interface ClockInButtonProps {
   onClockIn: () => void;
@@ -16,11 +16,8 @@ export const ClockInButton: React.FC<ClockInButtonProps> = ({ onClockIn, onClock
   const formattedTime = startTime ? new Date(startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
 
   return (
-    <div className="flex flex-col items-center justify-center py-6 w-full">
-      <div className="flex gap-4 md:gap-8 items-center justify-center relative w-full flex-wrap">
-        {/* Glow effect on the active one */}
-        <div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full bg-slate-900 opacity-5 blur-3xl transition-transform duration-1000 ${isLoading ? 'animate-pulse' : ''}`}></div>
-        
+    <div className="w-full">
+      <div className="grid grid-cols-2 gap-3 w-full">
         {/* Ingreso Button */}
         <button
           onClick={onClockIn}
@@ -28,18 +25,21 @@ export const ClockInButton: React.FC<ClockInButtonProps> = ({ onClockIn, onClock
           onMouseEnter={() => setHoverIn(true)}
           onMouseLeave={() => setHoverIn(false)}
           className={`
-            relative z-10 w-36 h-36 md:w-48 md:h-48 rounded-[32px] md:rounded-[40px] flex gap-2 flex-col items-center justify-center 
-            transition-all duration-300 shadow-xl
-            ${isClockedIn ? 'opacity-30 grayscale cursor-not-allowed scale-95 border-2 border-slate-200 bg-slate-50 text-slate-400' : 'hover:scale-105 active:scale-95 bg-emerald-500 text-white hover:bg-emerald-600 border-4 border-emerald-400/30'}
+            w-full min-w-0 h-[68px] rounded-[10px] flex gap-2 items-center justify-center px-2 sm:px-4 border 
+            transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500
+            ${isClockedIn ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400' : 'bg-emerald-600 text-white hover:bg-emerald-700 border-emerald-600'}
             ${isLoading ? 'cursor-wait' : ''}
           `}
         >
           {isLoading && !isClockedIn ? (
-            <Loader2 size={40} className="animate-spin opacity-80" />
+            <Loader2 size={22} className="animate-spin opacity-80 shrink-0" />
           ) : (
-            <Fingerprint size={40} strokeWidth={isClockedIn ? 1 : 2} className={`${hoverIn && !isClockedIn ? 'opacity-100 scale-110 text-white' : 'opacity-90'} transition-all`} />
+            <Fingerprint size={22} strokeWidth={isClockedIn ? 1 : 2} className={`${hoverIn && !isClockedIn ? 'opacity-100 text-white' : 'opacity-90'} transition-opacity shrink-0`} />
           )}
-          <span className="text-sm font-bold tracking-widest uppercase mt-2">ingreso</span>
+          <span className="min-w-0 text-left">
+            <span className="block text-base leading-5 font-bold">Ingreso</span>
+            <span className="block text-xs leading-[14px] opacity-90 line-clamp-2">{isLoading && !isClockedIn ? 'Procesando...' : isClockedIn ? `Turno iniciado: ${formattedTime}` : 'Marcar entrada al local'}</span>
+          </span>
         </button>
 
         {/* Egreso Button */}
@@ -49,24 +49,25 @@ export const ClockInButton: React.FC<ClockInButtonProps> = ({ onClockIn, onClock
           onMouseEnter={() => setHoverOut(true)}
           onMouseLeave={() => setHoverOut(false)}
           className={`
-            relative z-10 w-36 h-36 md:w-48 md:h-48 rounded-[32px] md:rounded-[40px] flex gap-2 flex-col items-center justify-center 
-            transition-all duration-300 shadow-xl
-            ${!isClockedIn ? 'opacity-30 grayscale cursor-not-allowed scale-95 border-2 border-slate-200 bg-slate-50 text-slate-400' : 'hover:scale-105 active:scale-95 bg-rose-500 text-white hover:bg-rose-600 border-4 border-rose-400/30'}
+            w-full min-w-0 h-[68px] rounded-[10px] flex gap-2 items-center justify-center px-2 sm:px-4 border 
+            transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500
+            ${!isClockedIn ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400' : 'bg-slate-900 text-white hover:bg-slate-800 border-slate-900'}
             ${isLoading ? 'cursor-wait' : ''}
           `}
         >
           {isLoading && isClockedIn ? (
-            <Loader2 size={40} className="animate-spin opacity-80" />
+            <Loader2 size={22} className="animate-spin opacity-80 shrink-0" />
           ) : (
-            <LogOut size={40} strokeWidth={!isClockedIn ? 1 : 2} className={`${hoverOut && isClockedIn ? 'opacity-100 scale-110 text-white' : 'opacity-90'} transition-all`} />
+            <LogOut size={22} strokeWidth={!isClockedIn ? 1 : 2} className={`${hoverOut && isClockedIn ? 'opacity-100 text-white' : 'opacity-90'} transition-opacity shrink-0`} />
           )}
-          <span className="text-sm font-bold tracking-widest uppercase mt-2">egreso</span>
+          <span className="min-w-0 text-left">
+            <span className="block text-base leading-5 font-semibold">Egreso</span>
+            <span className="block text-xs leading-[14px] opacity-90 line-clamp-2">{isLoading && isClockedIn ? 'Procesando...' : isClockedIn ? 'Marcar salida del local' : 'Disponible al iniciar turno'}</span>
+          </span>
         </button>
       </div>
 
-      <p className="mt-8 text-slate-500 text-[10px] font-bold uppercase tracking-widest lowercase bg-slate-50 px-6 py-2 rounded-full shadow-sm border border-slate-100">
-        {isLoading ? 'procesando...' : isClockedIn ? `turno iniciado: ${formattedTime}` : 'toca "ingreso" para marcar tu llegada'}
-      </p>
+
     </div>
   );
 };
