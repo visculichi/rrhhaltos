@@ -199,14 +199,14 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
     const holiday = holidayByDate.get(cell.date);
     const hasShift = cell.rows.length > 0;
     const tone = holiday ? 'holiday' : hasShift && !cell.unscheduled ? attendanceTone(cell.lateMinutes, rules) : 'empty';
-    const label = holiday || (hasShift ? cell.needsReview ? 'Revisar cambios de turno' : cell.unscheduled ? 'Sin horario previsto' : cell.lateMinutes ? cell.lateMinutes + ' min tarde' : 'En horario' : 'Sin registro');
+    const label = holiday || (hasShift ? cell.needsReview ? 'Revisar cambios de turno' : cell.unscheduled ? 'Sin horario previsto' : cell.lateMinutes ? cell.lateMinutes + ' min tarde' : 'En horario' : cell.isDayOff ? 'Franco' : 'Sin registro');
     return <button type="button" onClick={() => setSelected({ employeeId: row.employee.id, date: cell.date })}
       title={label} aria-label={row.employee.name + ', ' + cell.date + ', ' + label}
       className={'w-full min-w-0 border rounded-md text-center tabular-nums hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-900 ' + (mobile ? 'aspect-square p-1 ' : hasShift || holiday ? 'h-[76px] overflow-hidden p-1.5 ' : 'p-1.5 ') + tones[tone]}>
       {mobile && <span className="block text-[10px] leading-3">{Number(cell.date.slice(-2))}</span>}
       <span className="block text-[11px] leading-4 font-semibold">{hasShift ? minutesAsHours(cell.workedMinutes) + (mobile ? '' : 'h') : '—'}</span>
       {!mobile && hasShift && <span className="block text-[9px] leading-4 whitespace-nowrap">{argentinaTime(cell.rows[0].check_in)}–{cell.rows[cell.rows.length - 1].check_out ? argentinaTime(cell.rows[cell.rows.length - 1].check_out!) : '…'}</span>}
-      {!mobile && <span className="block text-[9px] leading-4">{hasShift ? cell.needsReview ? 'Revisar cambio' : cell.lateMinutes ? '+' + cell.lateMinutes + 'm' : cell.unscheduled ? 'Sin horario' : 'A tiempo' : holiday ? 'Feriado' : 'Sin marca'}</span>}
+      {!mobile && <span className="block text-[9px] leading-4">{hasShift ? cell.needsReview ? 'Revisar cambio' : cell.lateMinutes ? '+' + cell.lateMinutes + 'm' : cell.unscheduled ? 'Sin horario' : 'A tiempo' : holiday ? 'Feriado' : cell.isDayOff ? 'Franco' : 'Sin marca'}</span>}
       {cell.open && !mobile && <span className="block text-[9px]">En curso</span>}
     </button>;
   }
@@ -262,9 +262,9 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
       {holidayByDate.has(selectedCell.date) && <p className="text-sm text-violet-800">{holidayByDate.get(selectedCell.date)}</p>}
       {selectedCell.swapped && <p className="text-xs text-slate-600">Cambio de turno aprobado aplicado a esta fecha.</p>}
       {selectedCell.needsReview && <p role="alert" className="text-xs text-amber-800">Hay cambios incompletos o superpuestos. Revisá las solicitudes; la tardanza de este día queda sin calcular.</p>}
-      <p className="text-sm text-slate-600">Previsto: {selectedCell.slots.map(slot => slot.label).join(' / ') || 'Sin horario laboral definido'}</p>
+      <p className="text-sm text-slate-600">Previsto: {selectedCell.slots.map(slot => slot.label).join(' / ') || (selectedCell.isDayOff ? 'Franco' : 'Sin horario laboral definido')}</p>
       {selectedCell.rows.map(shift => <p key={shift.id} className="text-sm text-slate-600 tabular-nums">Ingreso {argentinaTime(shift.check_in)} · Egreso {shift.check_out ? argentinaTime(shift.check_out) : 'En curso'}</p>)}
-      {!selectedCell.rows.length && <p className="text-sm text-slate-500">Sin fichajes para este día.</p>}
+      {!selectedCell.rows.length && <p className="text-sm text-slate-500">{selectedCell.isDayOff ? 'Día de descanso (Franco).' : 'Sin fichajes para este día.'}</p>}
       <p className="text-sm font-semibold text-slate-900 tabular-nums">{minutesAsHours(selectedCell.workedMinutes)} horas · {selectedCell.lateMinutes} minutos tarde</p>
       {selectedCell.unscheduled && !selectedCell.needsReview && <p className="text-xs text-amber-800">Hay fichajes, pero falta un horario previsto para calcular la tardanza.</p>}
     </section>}

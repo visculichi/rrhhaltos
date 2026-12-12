@@ -143,6 +143,7 @@ export function summarizeDay(key: string, shifts: CalendarShift[], schedules: Ca
     coveredEnd = Math.max(coveredEnd, end);
   }
   return {
+    isDayOff: !effective.review && slots.length === 0 && (scheduleFor(key, schedules)?.is_off === true || effective.changed),
     rows, slots, lateMinutes: effective.review ? 0 : lateMinutes, swapped: effective.changed, needsReview: effective.review, workedMinutes: Math.floor(elapsed / 60000),
     open: rows.some(row => !row.check_out), unscheduled: rows.length > 0 && (slots.length === 0 || effective.review)
   };
