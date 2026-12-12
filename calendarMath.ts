@@ -158,3 +158,25 @@ export function buenosAiresHolidays(holidays: PublicHoliday[]) {
   return holidays.filter(day => day.types?.includes('Public') &&
     (day.global || day.counties?.includes('AR-B')));
 }
+
+export function resolveShiftPunctuality(checkIn: string, schedules: CalendarSchedule[], context?: SwapContext) {
+  const timestamp = new Date(checkIn).getTime();
+  if (!Number.isFinite(timestamp)) return null;
+  const date = shiftDay({ id: 'reference', user_id: context?.userId || '', check_in: checkIn, check_out: null }, schedules, context);
+  const effective = effectiveDaySlots(date, schedules, context);
+  const slot = effective.slots.reduce<typeof effective.slots[number] | null>((best, candidate) =>
+    !best || Math.abs(candidate.start - timestamp) < Math.abs(best.start - timestamp) ? candidate : best, null);
+  return {
+    date, slot, swapped: effective.changed, needsReview: effective.review,
+    lateMinutes: !effective.review && slot ? Math.max(0, Math.floor((timestamp - slot.start) / 60000)) : 0
+  };
+}
+export function selectPunctualityShift(shifts: CalendarShift[], now: Date, schedules: CalendarSchedule[], context?: SwapContext) {
+  const eligible = shifts.filter(shift => new Date(shift.check_in).getTime() <= now.getTime())
+    .sort((a, b) => b.check_in.localeCompare(a.check_in));
+  const open = eligible.find(shift => !shift.check_out);
+  if (open) return open;
+  const today = argentinaDateKey(now);
+  return eligible.find(shift => shiftDay(shift, schedules, context) === today ||
+    (!!shift.check_out && argentinaDateKey(new Date(shift.check_out)) === today));
+}

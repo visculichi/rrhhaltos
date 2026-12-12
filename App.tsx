@@ -83,6 +83,9 @@ import {
   Image as ImageIcon,
   FileSpreadsheet
 } from 'lucide-react';
+import { useShiftPunctuality } from './useShiftPunctuality';
+import { ShiftPunctualitySummary } from './ShiftPunctualitySummary';
+import { argentinaTime, resolveShiftPunctuality } from './calendarMath';
 import { AttendanceCalendar } from './AttendanceCalendar';
 import { Layout } from './Layout.tsx';
 import { ClockInButton } from './ClockInButton.tsx';
@@ -529,6 +532,10 @@ export const App: React.FC = () => {
     requiresSignature: false
   });
   const [isSaving, setIsSaving] = useState(false);
+  const shiftPunctuality = useShiftPunctuality(
+    isLoggedIn, currentUser, scheduleSelectedUserId, activeTab === Tab.SCHEDULES,
+    currentTime, requests, myShifts, employees
+  );
 
   const addToast = useCallback((title: string, message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -1723,19 +1730,6 @@ export const App: React.FC = () => {
     return Number.isFinite(totalMinutes) ? String(totalMinutes / 60) : '0';
   };
 
-  const checkLateArrival = (checkIn: string | null, scheduledStart: string) => {
-    if (!checkIn) return null;
-    const checkInDate = new Date(checkIn);
-    const [h, m] = scheduledStart.split(':').map(Number);
-    const scheduledDate = new Date(checkInDate);
-    scheduledDate.setHours(h, m, 0, 0);
-    const diff = checkInDate.getTime() - scheduledDate.getTime();
-    if (diff <= 60000) return null;
-    const diffMins = Math.floor(diff / 60000);
-    const hours = Math.floor(diffMins / 60);
-    const mins = diffMins % 60;
-    return hours > 0 ? `${hours}h ${mins}m tarde` : `${mins}m tarde`;
-  };
 
   const handleUpdateEmployee = async () => {
     if (!editingEmployeeId) return;
@@ -1976,9 +1970,15 @@ export const App: React.FC = () => {
               <div className="min-w-0">
                 <div className="min-w-0 divide-y divide-slate-100">
                   {employees.filter(e => e.role !== 'admin' && e.status === 'presente').map((emp) => {
-                    const todayIndex = (currentTime.getDay() + 6) % 7;
-                    const sched = allSchedules.find(s => s.user_id === emp.id && s.day_index === todayIndex);
-                    const lateInfo = sched ? checkLateArrival(emp.checkIn, sched.start_time) : null;
+                    const activePlan = emp.checkIn && shiftPunctuality.swapsReady
+                      ? resolveShiftPunctuality(emp.checkIn, allSchedules.filter((schedule: { user_id: string }) => schedule.user_id === emp.id), { userId: emp.id, swaps: shiftPunctuality.swaps })
+                      : null;
+                    const sched = activePlan?.slot && !activePlan.needsReview ? {
+                      is_off: false, start_time: argentinaTime(new Date(activePlan.slot.start).toISOString()),
+                      end_time: argentinaTime(new Date(activePlan.slot.end).toISOString())
+                    } : null;
+                    const lateInfo = activePlan?.slot && !activePlan.needsReview && activePlan.lateMinutes > 0
+                      ? activePlan.lateMinutes + ' min tarde' : null;
                     return (
                       <div key={emp.id} className="grid grid-cols-2 xl:grid-cols-[minmax(0,1fr)_9rem_7rem_2.5rem] items-center gap-x-3 gap-y-4 px-4 sm:px-6 py-4 hover:bg-slate-50 transition-colors">
                         <div className="col-span-2 xl:col-span-1 min-w-0 flex items-center gap-3">
@@ -1993,9 +1993,10 @@ export const App: React.FC = () => {
                         </div>
                         <div className="min-w-0 text-left xl:text-right">
                           {sched && !sched.is_off && <>
-                            <span className="text-[9px] text-slate-500 normal-case block font-medium mb-1 tracking-wide">Turno hoy</span>
+                            <span className="text-[9px] text-slate-500 normal-case block font-medium mb-1 tracking-wide">Turno iniciado</span>
                             <span className="text-xs font-medium text-slate-600 tabular-nums whitespace-nowrap">{sched.start_time} - {sched.end_time} Hs</span>
                           </>}
+                          {!sched && <span className="text-[10px] text-slate-500">{activePlan?.needsReview ? 'Revisar cambio de turno' : shiftPunctuality.swapError ? 'No se pudo verificar el turno' : !shiftPunctuality.swapsReady ? 'Verificando turnos…' : 'Sin horario previsto'}</span>}
                         </div>
                         <div className="min-w-0 text-left xl:text-right">
                           <span className="text-[9px] text-slate-500 normal-case block font-medium mb-1 tracking-wide">Tiempo activo</span>
@@ -2148,8 +2149,13 @@ export const App: React.FC = () => {
               <div className="flex flex-col md:flex-row justify-between items-center gap-4"><div><h1 className="text-2xl font-semibold text-midnight tracking-tight mb-1">Gestión de Horarios</h1><p className="text-slate-500 normal-case">Configuración de carga horaria semanal y puntualidad</p></div>{(currentUser?.role === 'admin' || currentUser?.role === 'manager') && <div className="bg-white px-6 py-3 rounded-[10px] border border-slate-200  flex items-center gap-4"><span className="text-[9px] font-bold normal-case tracking-widest text-slate-500">Empleado:</span><select className="bg-transparent text-sm font-bold text-midnight outline-none cursor-pointer normal-case" value={scheduleSelectedUserId} onChange={(e) => setScheduleSelectedUserId(e.target.value)}>{employees.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></div>}</div>
               <div className="w-full">
                 <div className="bg-white px-5 py-3.5 rounded-[10px] border border-slate-200 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3"><div className="p-2 bg-slate-100 text-slate-600 rounded-lg"><Timer size={18} /></div><h2 className="text-sm font-bold text-midnight normal-case">Estado de puntualidad hoy</h2></div>
-                  {(() => { const todayIndex = (getNow().getDay() + 6) % 7; const todaySchedule = employeeSchedules.find(s => s.day_index === todayIndex); const todayShift = myShifts.find(s => { const d = new Date(s.check_in); return d.toLocaleDateString() === getNow().toLocaleDateString(); }); if (!todaySchedule || todaySchedule.is_off) return <p className="text-xs text-slate-500 sm:ml-auto">Hoy es día de franco o no hay horario definido</p>; const lateInfo = checkLateArrival(todayShift?.check_in, todaySchedule.start_time); return (<div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2 sm:ml-auto"><div className="flex items-center gap-2"><span className="text-[10px] font-bold text-slate-500 normal-case tracking-widest">Horario esperado</span><span className="text-sm font-bold text-midnight">{todaySchedule.start_time} Hs</span></div><div className="flex items-center gap-2"><span className="text-[10px] font-bold text-slate-500 normal-case tracking-widest">Ingreso real</span><span className="text-sm font-bold text-midnight">{todayShift ? new Date(todayShift.check_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "--:--"} Hs</span></div>{lateInfo && <div className="px-3 py-1.5 bg-amber-50 text-amber-800 rounded-md border border-amber-200 flex items-center gap-2"><AlertTriangle size={18} /><span className="text-[10px] font-bold normal-case tracking-widest">Llegada tarde: {lateInfo}</span></div>}{!lateInfo && todayShift && <div className="px-3 py-1.5 bg-emerald-50 text-emerald-800 rounded-md border border-emerald-200 flex items-center gap-2"><CheckCircle size={18} /><span className="text-[10px] font-bold normal-case tracking-widest">Ingreso puntual</span></div>}</div>); })()}
+                  <div className="flex items-center gap-3"><div className="p-2 bg-slate-100 text-slate-600 rounded-lg"><Timer size={18} /></div><h2 className="text-sm font-bold text-midnight normal-case">Puntualidad del turno</h2></div>
+                  <ShiftPunctualitySummary
+                    userId={scheduleSelectedUserId} schedules={employeeSchedules}
+                    shifts={shiftPunctuality.shifts} swaps={shiftPunctuality.swaps} now={currentTime}
+                    ready={shiftPunctuality.swapsReady && shiftPunctuality.shiftsReady}
+                    error={shiftPunctuality.swapError || shiftPunctuality.shiftError}
+                  />
                 </div>
               </div>
               <div className="bg-white rounded-[10px] border border-slate-200  overflow-hidden">
