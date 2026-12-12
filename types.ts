@@ -1,6 +1,7 @@
 
 export enum Tab {
   HOME = 'inicio',
+  CALENDAR = 'calendario',
   STAFF = 'personal',
   PROFILE = 'perfil',
   ASSISTANT = 'asistente',

@@ -83,6 +83,7 @@ import {
   Image as ImageIcon,
   FileSpreadsheet
 } from 'lucide-react';
+import { AttendanceCalendar } from './AttendanceCalendar';
 import { Layout } from './Layout.tsx';
 import { ClockInButton } from './ClockInButton.tsx';
 import { Tab, User, ChatMessage, Employee, Request, UserRole, UserPermissions, BankAccount, RequestType, HRDocument } from './types';
@@ -1868,11 +1869,12 @@ export const App: React.FC = () => {
         </div>
 
         <nav className="flex-1 space-y-2 overflow-y-auto no-scrollbar pb-10">
-          {[Tab.HOME, Tab.CHECKIN, Tab.SCHEDULES, Tab.STAFF, Tab.REQUESTS, Tab.DOCS, Tab.TELEGRAM, Tab.SETTINGS].map((t) => {
+          {[Tab.HOME, Tab.CHECKIN, Tab.SCHEDULES, Tab.CALENDAR, Tab.STAFF, Tab.REQUESTS, Tab.DOCS, Tab.TELEGRAM, Tab.SETTINGS].map((t) => {
             if (currentUser?.role !== 'admin') {
               if (t === Tab.STAFF && !hasPermission('canManageStaff') && currentUser?.role !== 'manager') return null;
               if (t === Tab.DOCS && !hasPermission('canManageDocs') && currentUser?.role !== 'manager' && docs.filter(d => d.userId === currentUser?.id || d.targetUserId === currentUser?.id || d.visibility === 'public').length === 0) return null;
               if (t === Tab.SCHEDULES && !hasPermission('canViewSchedules')) return null;
+              if (t === Tab.CALENDAR && currentUser?.role !== 'manager' && !hasPermission('canViewSchedules')) return null;
               if (t === Tab.TELEGRAM && !hasPermission('canViewTelegram') && currentUser?.role !== 'manager') return null;
               if (t === Tab.SETTINGS && !hasPermission('canViewSettings') && currentUser?.role !== 'manager') return null;
               if (t === Tab.CHECKIN && !hasPermission('canRegisterAttendance')) return null;
@@ -1883,6 +1885,7 @@ export const App: React.FC = () => {
                 {t === Tab.HOME && <HomeIcon size={20} />}
                 {t === Tab.CHECKIN && <Fingerprint size={20} />}
                 {t === Tab.SCHEDULES && <Timer size={20} />}
+                {t === Tab.CALENDAR && <CalendarDays size={20} />}
                 {t === Tab.STAFF && <Users size={20} />}
                 {t === Tab.REQUESTS && <CheckSquare size={20} />}
                 {t === Tab.DOCS && <Files size={20} />}
@@ -2061,6 +2064,10 @@ export const App: React.FC = () => {
               </div>
             </div>
           </div>
+        )}
+
+        {activeTab === Tab.CALENDAR && currentUser && (
+          <AttendanceCalendar employees={employees} schedules={allSchedules} currentUser={currentUser} now={currentTime} />
         )}
 
         {activeTab === Tab.CHECKIN && (
