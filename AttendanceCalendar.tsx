@@ -39,7 +39,10 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
   const [settingsMessage, setSettingsMessage] = useState('');
   const [selected, setSelected] = useState<{ employeeId: string; date: string } | null>(null);
   const [employeeFilter, setEmployeeFilter] = useState('');
-  const [view, setView] = useState<'month' | 'table'>('month');
+  const [fitToScreen, setFitToScreen] = useState(false);
+  const tableViewportRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const [tableBounds, setTableBounds] = useState({ width: 0, height: 0 });
   const detailRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (selected) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -161,6 +164,20 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
   const selectedRow = rows.find(row => row.employee.id === selected?.employeeId);
   const selectedCell = selectedRow?.cells.find(cell => cell.date === selected?.date);
   const ready = !loading && loadedMonth === month && !error;
+  const tableWidth = 340 + days.length * 84;
+  const tableScale = fitToScreen && tableBounds.width ? Math.min(1, tableBounds.width / tableWidth) : 1;
+  useEffect(() => {
+    if (!ready || !tableViewportRef.current || !tableRef.current) return;
+    const measure = () => setTableBounds({
+      width: tableViewportRef.current?.clientWidth || 0,
+      height: tableRef.current?.offsetHeight || 0
+    });
+    const observer = new ResizeObserver(measure);
+    observer.observe(tableViewportRef.current);
+    observer.observe(tableRef.current);
+    measure();
+    return () => observer.disconnect();
+  }, [ready, rows.length, days.length]);
   function renderCell(row: typeof rows[number], cell: typeof rows[number]['cells'][number], mobile: boolean) {
     const holiday = holidayByDate.get(cell.date);
     const hasShift = cell.rows.length > 0;
@@ -168,7 +185,7 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
     const label = holiday || (hasShift ? cell.unscheduled ? 'Sin horario previsto' : cell.lateMinutes ? cell.lateMinutes + ' min tarde' : 'En horario' : 'Sin registro');
     return <button type="button" onClick={() => setSelected({ employeeId: row.employee.id, date: cell.date })}
       title={label} aria-label={row.employee.name + ', ' + cell.date + ', ' + label}
-      className={'w-full min-w-0 border rounded-md text-center tabular-nums hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-900 ' + (mobile ? 'aspect-square p-1 ' : 'p-1.5 ') + tones[tone]}>
+      className={'w-full min-w-0 border rounded-md text-center tabular-nums hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-900 ' + (mobile ? 'aspect-square p-1 ' : 'h-[76px] overflow-hidden p-1.5 ') + tones[tone]}>
       {mobile && <span className="block text-[10px] leading-3">{Number(cell.date.slice(-2))}</span>}
       <span className="block text-[11px] leading-4 font-semibold">{hasShift ? minutesAsHours(cell.workedMinutes) + (mobile ? '' : 'h') : '—'}</span>
       {!mobile && hasShift && <span className="block text-[9px] leading-4 whitespace-nowrap">{argentinaTime(cell.rows[0].check_in)}–{cell.rows[cell.rows.length - 1].check_out ? argentinaTime(cell.rows[cell.rows.length - 1].check_out!) : '…'}</span>}
@@ -190,11 +207,19 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
         {canManage && <button className={buttonClass + ' flex items-center gap-2 text-sm'} onClick={() => setSettingsOpen(value => !value)}><Settings size={16} /> Límites</button>}
       </div>
     </header>
-    <div className="hidden lg:flex gap-2" role="group" aria-label="Vista del calendario">
-      <button type="button" aria-pressed={view === 'month'} onClick={() => setView('month')} className={buttonClass + (view === 'month' ? ' font-semibold !bg-slate-900 !text-white' : '')}>Mes completo</button>
-      <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')} className={buttonClass + (view === 'table' ? ' font-semibold !bg-slate-900 !text-white' : '')}>Tabla por personal</button>
+    <div className="flex flex-wrap items-center gap-3">
+      <label className="flex items-center gap-2 text-sm text-slate-700">
+        <input type="checkbox" checked={fitToScreen} onChange={event => setFitToScreen(event.target.checked)} className="accent-slate-900" />
+        Ajustar al ancho de pantalla
+      </label>
+      <span className="text-xs text-slate-500">{fitToScreen ? 'Mes completo a escala reducida. Tocá un día para ver el detalle.' : 'Desplazá la barra horizontal para recorrer todo el mes.'}</span>
     </div>
-    {view === 'table' && <p className="hidden lg:block text-xs text-slate-500">Deslizá la tabla hacia la derecha para consultar los días restantes. Los totales incluyen todo el mes.</p>}
+    <style>{`
+      .attendance-table-scroll { scrollbar-width: auto; scrollbar-color: #94a3b8 #f1f5f9; }
+      .attendance-table-scroll::-webkit-scrollbar { display: block !important; height: 12px !important; width: 12px !important; background: #f1f5f9 !important; }
+      .attendance-table-scroll::-webkit-scrollbar-thumb { background: #94a3b8; border: 2px solid #f1f5f9; border-radius: 6px; }
+      .attendance-table-scroll::-webkit-scrollbar-track { background: #f1f5f9; }
+    `}</style>
     <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-600">
       <span>🟩 Menos de {rules.yellow} min</span><span>🟨 {rules.yellow}–{rules.red - 1} min tarde</span>
       <span>🟥 Desde {rules.red} min tarde</span><span>🟪 Feriado</span><span>Gris · Sin marca o sin horario</span>
@@ -228,8 +253,10 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
     {error && <p role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-4">{error}</p>}
     {ready && rows.length === 0 && <p className="p-5 bg-white rounded-[10px] border border-slate-200 text-sm text-slate-500">No hay personal para mostrar.</p>}
     {ready && rows.length > 0 && <>
-      {view === 'table' && <div className="hidden lg:block overflow-x-auto rounded-[10px] border border-slate-200 bg-white" tabIndex={0} role="region" aria-label="Tabla mensual desplazable">
-        <table className="w-full text-xs border-collapse"><caption className="sr-only">Calendario mensual de horas y tardanzas</caption>
+      <div ref={tableViewportRef} className={'rounded-[10px] border border-slate-200 bg-white ' + (fitToScreen ? 'overflow-hidden' : 'attendance-table-scroll overflow-x-scroll')} tabIndex={0} role="region" aria-label="Tabla mensual desplazable">
+        <div style={{ width: fitToScreen ? '100%' : tableWidth, height: fitToScreen && tableBounds.height ? tableBounds.height * tableScale : undefined }}>
+        <table ref={tableRef} style={{ width: tableWidth, transform: fitToScreen ? 'scale(' + tableScale + ')' : undefined, transformOrigin: 'top left' }} className="table-fixed text-xs border-collapse"><caption className="sr-only">Calendario mensual de horas y tardanzas</caption>
+          <colgroup><col style={{ width: 190 }} />{days.map(date => <col key={date} style={{ width: 84 }} />)}<col style={{ width: 150 }} /></colgroup>
           <thead><tr className="bg-slate-50 text-slate-600"><th scope="col" className="sticky left-0 z-10 bg-slate-50 p-3 text-left min-w-[190px]">Personal</th>
             {days.map(date => <th scope="col" key={date} className="p-1.5 min-w-[84px] text-center"><span className="block font-medium">{dateAt(date, '12:00').toLocaleDateString('es-AR', { weekday: 'short', timeZone: 'America/Argentina/Buenos_Aires' })}</span>{Number(date.slice(-2))}</th>)}
             <th scope="col" className="sticky right-0 z-10 bg-slate-50 p-3 min-w-[150px] text-right">Totales del mes</th></tr></thead>
@@ -239,16 +266,9 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
             <td className="sticky right-0 z-10 bg-white p-3 text-right tabular-nums text-slate-700"><strong className="block text-sm text-slate-900">{minutesAsHours(row.worked)} h</strong><span className="block">{row.late} min tarde</span><span className="block text-slate-500">{row.covered} {row.covered === 1 ? 'día' : 'días'} con marca</span></td>
           </tr>)}</tbody>
         </table>
-      </div>}
-      <div className={view === 'table' ? 'lg:hidden space-y-4' : 'grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4'}>{rows.map(row => <section key={row.employee.id} className="bg-white border border-slate-200 rounded-[10px] p-3 sm:p-4">
-        <h2 className="text-sm font-semibold text-slate-900 capitalize mb-3">{row.employee.name.toLocaleLowerCase('es-AR')}</h2>
-        <div className="grid grid-cols-7 gap-1 min-w-0">
-          {['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'].map(day => <span key={day} className="text-center text-[10px] text-slate-500">{day}</span>)}
-          {Array.from({ length: (dateAt(days[0], '12:00').getUTCDay() + 6) % 7 }, (_, index) => <span key={'blank-' + index} />)}
-          {row.cells.map(cell => <div key={cell.date} className="min-w-0">{renderCell(row, cell, true)}</div>)}
         </div>
-        <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap justify-between gap-2 text-xs text-slate-600 tabular-nums"><strong className="text-slate-900">{minutesAsHours(row.worked)} h trabajadas</strong><span>{row.late} min tarde</span><span>{row.covered} {row.covered === 1 ? 'día' : 'días'} con marca</span></div>
-      </section>)}</div>
+      </div>
+
     </>}
     <p className="text-[11px] text-slate-500">Feriados públicos nacionales y, cuando la fuente los informa, provinciales AR-B. Se excluyen días no laborables, bancarios, escolares y asuetos exclusivos del sector público. Fuente: Nager.Date.</p>
   </div>;
