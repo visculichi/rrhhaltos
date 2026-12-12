@@ -45,18 +45,82 @@ function scheduleFor(key: string, schedules: CalendarSchedule[]) {
   const weekday = (dateAt(key, '12:00').getUTCDay() + 6) % 7;
   return schedules.find(schedule => schedule.day_index === weekday);
 }
-export function shiftDay(shift: CalendarShift, schedules: CalendarSchedule[]) {
+export interface CalendarSwap {
+  id: string;
+  user_id: string;
+  peer_id: string | null;
+  type: string;
+  status: string;
+  metadata?: {
+    dateA?: string; dateB?: string;
+    timeStartA?: string; timeEndA?: string;
+    timeStartB?: string; timeEndB?: string;
+  } | null;
+}
+export interface SwapContext { userId: string; swaps: CalendarSwap[]; }
+export function effectiveDaySlots(key: string, schedules: CalendarSchedule[], context?: SwapContext) {
+  let slots = scheduleSlots(key, scheduleFor(key, schedules));
+  const removals: typeof slots = [], additions: typeof slots = [];
+  let changed = false, review = false;
+  for (const request of context?.swaps || []) {
+    if (request.type !== 'cambio de turno' || request.status !== 'aprobado') continue;
+    const isOwner = request.user_id === context?.userId;
+    const isPeer = request.peer_id === context?.userId;
+    if (!isOwner && !isPeer) continue;
+    const data = request.metadata || {};
+    const originDate = isOwner ? data.dateA : data.dateB;
+    const destinationDate = isOwner ? data.dateB : data.dateA;
+    if (originDate !== key && destinationDate !== key) continue;
+    changed = true;
+    const validDate = (date?: string) => !!date && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+      Number.isFinite(dateAt(date).getTime()) && argentinaDateKey(dateAt(date)) === date;
+    const validTime = (time?: string) => !!time && /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(time);
+    if (!request.peer_id || request.peer_id === request.user_id || !validDate(data.dateA) || !validDate(data.dateB) ||
+      ![data.timeStartA, data.timeEndA, data.timeStartB, data.timeEndB].every(validTime)) {
+      review = true;
+      continue;
+    }
+    const originStart = isOwner ? data.timeStartA! : data.timeStartB!;
+    const originEnd = isOwner ? data.timeEndA! : data.timeEndB!;
+    const destinationStart = isOwner ? data.timeStartB! : data.timeStartA!;
+    const destinationEnd = isOwner ? data.timeEndB! : data.timeEndA!;
+    const makeSlots = (start: string, end: string) => scheduleSlots(key, {
+      user_id: context!.userId, day_index: 0, start_time: start, end_time: end, is_off: false
+    });
+    if (originDate === key) removals.push(...makeSlots(originStart, originEnd));
+    if (destinationDate === key) additions.push(...makeSlots(destinationStart, destinationEnd));
+  }
+  const removed = new Set<string>();
+  for (const origin of removals) {
+    const identity = origin.start + ':' + origin.end;
+    if (removed.has(identity)) review = true;
+    removed.add(identity);
+    const match = slots.findIndex(slot => slot.start === origin.start && slot.end === origin.end);
+    if (match >= 0) slots.splice(match, 1);
+    else if (slots.length === 1) slots = [];
+    else if (slots.length > 1) review = true;
+  }
+  for (const incoming of additions) {
+    if (slots.some(slot => incoming.start < slot.end && incoming.end > slot.start)) review = true;
+    slots.push(incoming);
+  }
+  slots.sort((a, b) => a.start - b.start);
+  return { slots, changed, review };
+}
+
+export function shiftDay(shift: CalendarShift, schedules: CalendarSchedule[], context?: SwapContext) {
   const key = argentinaDateKey(new Date(shift.check_in)), previous = moveDate(key, -1);
   const timestamp = new Date(shift.check_in).getTime();
-  const overnight = scheduleSlots(previous, scheduleFor(previous, schedules)).find(slot =>
+  const overnight = effectiveDaySlots(previous, schedules, context).slots.find(slot =>
     argentinaDateKey(new Date(slot.end)) === key && timestamp >= slot.start && timestamp < slot.end
   );
   return overnight ? previous : key;
 }
-export function summarizeDay(key: string, shifts: CalendarShift[], schedules: CalendarSchedule[], now: number) {
-  const rows = shifts.filter(shift => shiftDay(shift, schedules) === key)
+export function summarizeDay(key: string, shifts: CalendarShift[], schedules: CalendarSchedule[], now: number, context?: SwapContext) {
+  const rows = shifts.filter(shift => shiftDay(shift, schedules, context) === key)
     .sort((a, b) => a.check_in.localeCompare(b.check_in));
-  const slots = scheduleSlots(key, scheduleFor(key, schedules));
+  const effective = effectiveDaySlots(key, schedules, context);
+  const slots = effective.slots;
   const available = [...slots];
   let lateMinutes = 0;
   for (const shift of rows) {
@@ -79,8 +143,8 @@ export function summarizeDay(key: string, shifts: CalendarShift[], schedules: Ca
     coveredEnd = Math.max(coveredEnd, end);
   }
   return {
-    rows, slots, lateMinutes, workedMinutes: Math.floor(elapsed / 60000),
-    open: rows.some(row => !row.check_out), unscheduled: rows.length > 0 && slots.length === 0
+    rows, slots, lateMinutes: effective.review ? 0 : lateMinutes, swapped: effective.changed, needsReview: effective.review, workedMinutes: Math.floor(elapsed / 60000),
+    open: rows.some(row => !row.check_out), unscheduled: rows.length > 0 && (slots.length === 0 || effective.review)
   };
 }
 export function attendanceTone(lateMinutes: number, rules: CalendarRules) {

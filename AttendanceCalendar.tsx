@@ -5,7 +5,7 @@ import { Employee, User } from './types';
 import {
   argentinaDateKey, argentinaTime, attendanceTone, buenosAiresHolidays, CalendarRules,
   CalendarSchedule, CalendarShift, dateAt, DEFAULT_CALENDAR_RULES, minutesAsHours, moveDate,
-  PublicHoliday, summarizeDay
+  CalendarSwap, PublicHoliday, summarizeDay
 } from './calendarMath';
 
 interface Props { employees: Employee[]; schedules: CalendarSchedule[]; currentUser: User; now: Date; }
@@ -24,6 +24,7 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
   const canManage = currentUser.role === 'admin' || currentUser.role === 'manager';
   const [month, setMonth] = useState(() => argentinaDateKey(now).slice(0, 7));
   const [shifts, setShifts] = useState<CalendarShift[]>([]);
+  const [swaps, setSwaps] = useState<CalendarSwap[]>([]);
   const [loadedMonth, setLoadedMonth] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -68,6 +69,7 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
         if (!supabase) throw new Error('No hay conexión con la base de datos.');
         const ids = employeeIds.split(',').filter(Boolean);
         const result: CalendarShift[] = [];
+        const approvedSwaps: CalendarSwap[] = [];
         if (ids.length) {
           const from = dateAt(moveDate(days[0], -1)).toISOString();
           const until = dateAt(moveDate(days[days.length - 1], 2)).toISOString();
@@ -83,9 +85,22 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
             if (!data || data.length < 500) break;
           }
         }
-        if (!cancelled) { setShifts(result); setLoadedMonth(month); }
+        if (ids.length) {
+          for (let offset = 0; ; offset += 500) {
+            const { data, error: swapError } = await supabase.from('requests')
+              .select('id,user_id,peer_id,type,status,metadata')
+              .eq('type', 'cambio de turno').eq('status', 'aprobado')
+              .or('user_id.in.(' + ids.join(',') + '),peer_id.in.(' + ids.join(',') + ')')
+              .order('id', { ascending: true }).range(offset, offset + 499);
+            if (swapError) throw swapError;
+            if (cancelled) return;
+            approvedSwaps.push(...(data || []));
+            if (!data || data.length < 500) break;
+          }
+        }
+        if (!cancelled) { setShifts(result); setSwaps(approvedSwaps); setLoadedMonth(month); }
       } catch {
-        if (!cancelled) setError('No se pudieron cargar los fichajes. Volvé a intentar.');
+        if (!cancelled) setError('No se pudieron cargar los fichajes y cambios aprobados. Volvé a intentar.');
       } finally { if (!cancelled) setLoading(false); }
     }
     void load();
@@ -155,11 +170,12 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
   const rows = useMemo(() => visibleEmployees.filter(employee => !employeeFilter || employee.id === employeeFilter).map(employee => {
     const ownShifts = shifts.filter(shift => shift.user_id === employee.id);
     const ownSchedules = schedules.filter(schedule => schedule.user_id === employee.id);
-    const cells = days.map(date => ({ date, ...summarizeDay(date, ownShifts, ownSchedules, now.getTime()) }));
+    const cells = days.map(date => ({ date, ...summarizeDay(date, ownShifts, ownSchedules, now.getTime(), { userId: employee.id, swaps }) }));
     return { employee, cells, worked: cells.reduce((sum, cell) => sum + cell.workedMinutes, 0),
       late: cells.reduce((sum, cell) => sum + cell.lateMinutes, 0),
+      reviewCount: cells.filter(cell => cell.needsReview).length,
       covered: cells.filter(cell => cell.rows.length > 0).length };
-  }), [visibleEmployees, employeeFilter, shifts, schedules, days, now]);
+  }), [visibleEmployees, employeeFilter, shifts, swaps, schedules, days, now]);
   const holidayByDate = new Map((holidaysYear === year ? holidays : []).map(day => [day.date, day.localName]));
   const selectedRow = rows.find(row => row.employee.id === selected?.employeeId);
   const selectedCell = selectedRow?.cells.find(cell => cell.date === selected?.date);
@@ -183,14 +199,14 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
     const holiday = holidayByDate.get(cell.date);
     const hasShift = cell.rows.length > 0;
     const tone = holiday ? 'holiday' : hasShift && !cell.unscheduled ? attendanceTone(cell.lateMinutes, rules) : 'empty';
-    const label = holiday || (hasShift ? cell.unscheduled ? 'Sin horario previsto' : cell.lateMinutes ? cell.lateMinutes + ' min tarde' : 'En horario' : 'Sin registro');
+    const label = holiday || (hasShift ? cell.needsReview ? 'Revisar cambios de turno' : cell.unscheduled ? 'Sin horario previsto' : cell.lateMinutes ? cell.lateMinutes + ' min tarde' : 'En horario' : 'Sin registro');
     return <button type="button" onClick={() => setSelected({ employeeId: row.employee.id, date: cell.date })}
       title={label} aria-label={row.employee.name + ', ' + cell.date + ', ' + label}
       className={'w-full min-w-0 border rounded-md text-center tabular-nums hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-900 ' + (mobile ? 'aspect-square p-1 ' : hasShift || holiday ? 'h-[76px] overflow-hidden p-1.5 ' : 'p-1.5 ') + tones[tone]}>
       {mobile && <span className="block text-[10px] leading-3">{Number(cell.date.slice(-2))}</span>}
       <span className="block text-[11px] leading-4 font-semibold">{hasShift ? minutesAsHours(cell.workedMinutes) + (mobile ? '' : 'h') : '—'}</span>
       {!mobile && hasShift && <span className="block text-[9px] leading-4 whitespace-nowrap">{argentinaTime(cell.rows[0].check_in)}–{cell.rows[cell.rows.length - 1].check_out ? argentinaTime(cell.rows[cell.rows.length - 1].check_out!) : '…'}</span>}
-      {!mobile && <span className="block text-[9px] leading-4">{hasShift ? cell.lateMinutes ? '+' + cell.lateMinutes + 'm' : cell.unscheduled ? 'Sin horario' : 'A tiempo' : holiday ? 'Feriado' : 'Sin marca'}</span>}
+      {!mobile && <span className="block text-[9px] leading-4">{hasShift ? cell.needsReview ? 'Revisar cambio' : cell.lateMinutes ? '+' + cell.lateMinutes + 'm' : cell.unscheduled ? 'Sin horario' : 'A tiempo' : holiday ? 'Feriado' : 'Sin marca'}</span>}
       {cell.open && !mobile && <span className="block text-[9px]">En curso</span>}
     </button>;
   }
@@ -226,7 +242,7 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
       <span>🟥 Desde {rules.red} min tarde</span><span>🟪 Feriado</span><span>Gris · Sin marca o sin horario</span>
     </div>
     <p className="text-xs text-slate-500">La tardanza se acumula por cada entrada prevista. Salir después de hora no la compensa. Las horas incluyen fichajes en curso hasta el momento actual.</p>
-    <p className="text-xs text-slate-500">Se compara con el horario semanal vigente. Los cambios de turno y cronogramas históricos pueden requerir revisión. Horario de Buenos Aires.</p>
+    <p className="text-xs text-slate-500">Se aplican los cambios de turno aprobados en sus fechas específicas. Para los demás días se usa el horario semanal vigente. Horario de Buenos Aires.</p>
     {holidayError && <p role="alert" className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">{holidayError} Los días aún pueden consultarse, pero el violeta no está disponible.</p>}
     {settingsMessage && <p role="status" className="text-sm text-slate-600">{settingsMessage}</p>}
     {settingsOpen && canManage && <section className="bg-white border border-slate-200 rounded-[10px] p-4 space-y-3">
@@ -244,11 +260,13 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
     {selectedCell && selectedRow && <section ref={detailRef} className="bg-white border border-slate-200 rounded-[10px] p-4 space-y-3">
       <div className="flex items-start justify-between gap-3"><h2 className="font-semibold text-sm text-slate-900">{selectedRow.employee.name} · {dateAt(selectedCell.date, '12:00').toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', weekday: 'long', day: 'numeric', month: 'long' })}</h2><button aria-label="Cerrar detalle" onClick={() => setSelected(null)}><X size={18} /></button></div>
       {holidayByDate.has(selectedCell.date) && <p className="text-sm text-violet-800">{holidayByDate.get(selectedCell.date)}</p>}
+      {selectedCell.swapped && <p className="text-xs text-slate-600">Cambio de turno aprobado aplicado a esta fecha.</p>}
+      {selectedCell.needsReview && <p role="alert" className="text-xs text-amber-800">Hay cambios incompletos o superpuestos. Revisá las solicitudes; la tardanza de este día queda sin calcular.</p>}
       <p className="text-sm text-slate-600">Previsto: {selectedCell.slots.map(slot => slot.label).join(' / ') || 'Sin horario laboral definido'}</p>
       {selectedCell.rows.map(shift => <p key={shift.id} className="text-sm text-slate-600 tabular-nums">Ingreso {argentinaTime(shift.check_in)} · Egreso {shift.check_out ? argentinaTime(shift.check_out) : 'En curso'}</p>)}
       {!selectedCell.rows.length && <p className="text-sm text-slate-500">Sin fichajes para este día.</p>}
       <p className="text-sm font-semibold text-slate-900 tabular-nums">{minutesAsHours(selectedCell.workedMinutes)} horas · {selectedCell.lateMinutes} minutos tarde</p>
-      {selectedCell.unscheduled && <p className="text-xs text-amber-800">Hay fichajes, pero falta un horario previsto para calcular la tardanza.</p>}
+      {selectedCell.unscheduled && !selectedCell.needsReview && <p className="text-xs text-amber-800">Hay fichajes, pero falta un horario previsto para calcular la tardanza.</p>}
     </section>}
     {loading && <p role="status" className="text-sm text-slate-500 py-8">Cargando fichajes del mes…</p>}
     {error && <p role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-4">{error}</p>}
@@ -264,7 +282,7 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
           <tbody>{rows.map(row => <tr key={row.employee.id} className="border-t border-slate-200">
             <th scope="row" className={'bg-white p-3 text-left font-medium text-slate-900 capitalize ' + (fitToScreen ? '' : 'sticky left-0 z-10')}>{row.employee.name.toLocaleLowerCase('es-AR')}</th>
             {row.cells.map(cell => <td key={cell.date} className="p-1.5 align-top">{renderCell(row, cell, false)}</td>)}
-            <td className={'bg-white p-3 text-right tabular-nums text-slate-700 ' + (fitToScreen ? '' : 'sticky right-0 z-10')}><strong className="block text-sm text-slate-900">{minutesAsHours(row.worked)} h</strong><span className="block">{row.late} min tarde</span><span className="block text-slate-500">{row.covered} {row.covered === 1 ? 'día' : 'días'} con marca</span></td>
+            <td className={'bg-white p-3 text-right tabular-nums text-slate-700 ' + (fitToScreen ? '' : 'sticky right-0 z-10')}><strong className="block text-sm text-slate-900">{minutesAsHours(row.worked)} h</strong><span className="block">{row.late} min tarde{row.reviewCount > 0 ? ' · ' + row.reviewCount + ' por revisar' : ''}</span><span className="block text-slate-500">{row.covered} {row.covered === 1 ? 'día' : 'días'} con marca</span></td>
           </tr>)}</tbody>
         </table>
         </div>
