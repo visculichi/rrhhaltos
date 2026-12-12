@@ -39,6 +39,7 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
   const [settingsMessage, setSettingsMessage] = useState('');
   const [selected, setSelected] = useState<{ employeeId: string; date: string } | null>(null);
   const [employeeFilter, setEmployeeFilter] = useState('');
+  const [view, setView] = useState<'month' | 'table'>('month');
   const detailRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (selected) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -189,6 +190,11 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
         {canManage && <button className={buttonClass + ' flex items-center gap-2 text-sm'} onClick={() => setSettingsOpen(value => !value)}><Settings size={16} /> Límites</button>}
       </div>
     </header>
+    <div className="hidden lg:flex gap-2" role="group" aria-label="Vista del calendario">
+      <button type="button" aria-pressed={view === 'month'} onClick={() => setView('month')} className={buttonClass + (view === 'month' ? ' font-semibold !bg-slate-900 !text-white' : '')}>Mes completo</button>
+      <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')} className={buttonClass + (view === 'table' ? ' font-semibold !bg-slate-900 !text-white' : '')}>Tabla por personal</button>
+    </div>
+    {view === 'table' && <p className="hidden lg:block text-xs text-slate-500">Deslizá la tabla hacia la derecha para consultar los días restantes. Los totales incluyen todo el mes.</p>}
     <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-600">
       <span>🟩 Menos de {rules.yellow} min</span><span>🟨 {rules.yellow}–{rules.red - 1} min tarde</span>
       <span>🟥 Desde {rules.red} min tarde</span><span>🟪 Feriado</span><span>Gris · Sin marca o sin horario</span>
@@ -222,7 +228,7 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
     {error && <p role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-4">{error}</p>}
     {ready && rows.length === 0 && <p className="p-5 bg-white rounded-[10px] border border-slate-200 text-sm text-slate-500">No hay personal para mostrar.</p>}
     {ready && rows.length > 0 && <>
-      <div className="hidden lg:block overflow-x-auto rounded-[10px] border border-slate-200 bg-white">
+      {view === 'table' && <div className="hidden lg:block overflow-x-auto rounded-[10px] border border-slate-200 bg-white" tabIndex={0} role="region" aria-label="Tabla mensual desplazable">
         <table className="w-full text-xs border-collapse"><caption className="sr-only">Calendario mensual de horas y tardanzas</caption>
           <thead><tr className="bg-slate-50 text-slate-600"><th scope="col" className="sticky left-0 z-10 bg-slate-50 p-3 text-left min-w-[190px]">Personal</th>
             {days.map(date => <th scope="col" key={date} className="p-1.5 min-w-[84px] text-center"><span className="block font-medium">{dateAt(date, '12:00').toLocaleDateString('es-AR', { weekday: 'short', timeZone: 'America/Argentina/Buenos_Aires' })}</span>{Number(date.slice(-2))}</th>)}
@@ -233,8 +239,8 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
             <td className="sticky right-0 z-10 bg-white p-3 text-right tabular-nums text-slate-700"><strong className="block text-sm text-slate-900">{minutesAsHours(row.worked)} h</strong><span className="block">{row.late} min tarde</span><span className="block text-slate-500">{row.covered} {row.covered === 1 ? 'día' : 'días'} con marca</span></td>
           </tr>)}</tbody>
         </table>
-      </div>
-      <div className="lg:hidden space-y-4">{rows.map(row => <section key={row.employee.id} className="bg-white border border-slate-200 rounded-[10px] p-3 sm:p-4">
+      </div>}
+      <div className={view === 'table' ? 'lg:hidden space-y-4' : 'grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4'}>{rows.map(row => <section key={row.employee.id} className="bg-white border border-slate-200 rounded-[10px] p-3 sm:p-4">
         <h2 className="text-sm font-semibold text-slate-900 capitalize mb-3">{row.employee.name.toLocaleLowerCase('es-AR')}</h2>
         <div className="grid grid-cols-7 gap-1 min-w-0">
           {['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'].map(day => <span key={day} className="text-center text-[10px] text-slate-500">{day}</span>)}
