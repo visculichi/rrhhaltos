@@ -199,14 +199,14 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
     const holiday = holidayByDate.get(cell.date);
     const hasShift = cell.rows.length > 0;
     const tone = holiday ? 'holiday' : hasShift && !cell.unscheduled ? attendanceTone(cell.lateMinutes, rules) : 'empty';
-    const label = holiday || (hasShift ? cell.needsReview ? 'Revisar cambios de turno' : cell.unscheduled ? 'Sin horario previsto' : cell.lateMinutes ? cell.lateMinutes + ' min tarde' : 'En horario' : cell.isDayOff ? 'Franco' : 'Sin registro');
+    const label = (cell.exitPending ? 'Salida no informada' : cell.exitReview ? 'En revisión · Horas provisorias' : '') || holiday || (hasShift ? cell.needsReview ? 'Revisar cambios de turno' : cell.unscheduled ? 'Sin horario previsto' : cell.lateMinutes ? cell.lateMinutes + ' min tarde' : 'En horario' : cell.isDayOff ? 'Franco' : 'Sin registro');
     return <button type="button" onClick={() => setSelected({ employeeId: row.employee.id, date: cell.date })}
       title={label} aria-label={row.employee.name + ', ' + cell.date + ', ' + label}
       className={'w-full min-w-0 border rounded-md text-center tabular-nums hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-900 ' + (mobile ? 'aspect-square p-1 ' : hasShift || holiday ? 'h-[76px] overflow-hidden p-1.5 ' : 'p-1.5 ') + tones[tone]}>
       {mobile && <span className="block text-[10px] leading-3">{Number(cell.date.slice(-2))}</span>}
-      <span className={'block leading-4 font-semibold ' + (mobile && !hasShift ? 'text-[8px]' : 'text-[11px]')}>{hasShift ? minutesAsHours(cell.workedMinutes) + (mobile ? '' : 'h') : mobile && cell.isDayOff && !holiday ? 'Franco' : '—'}</span>
-      {!mobile && hasShift && <span className="block text-[9px] leading-4 whitespace-nowrap">{argentinaTime(cell.rows[0].check_in)}–{cell.rows[cell.rows.length - 1].check_out ? argentinaTime(cell.rows[cell.rows.length - 1].check_out!) : '…'}</span>}
-      {!mobile && <span className="block text-[9px] leading-4">{hasShift ? cell.needsReview ? 'Revisar cambio' : cell.lateMinutes ? '+' + cell.lateMinutes + 'm' : cell.unscheduled ? 'Sin horario' : 'A tiempo' : holiday ? 'Feriado' : cell.isDayOff ? 'Franco' : 'Sin marca'}</span>}
+      <span className={'block leading-4 font-semibold ' + (mobile && !hasShift ? 'text-[8px]' : 'text-[11px]')}>{cell.exitPending ? '—' : hasShift ? minutesAsHours(cell.workedMinutes) + (mobile ? '' : 'h') : mobile && cell.isDayOff && !holiday ? 'Franco' : '—'}</span>
+      {!mobile && hasShift && <span className="block text-[9px] leading-4 whitespace-nowrap">{argentinaTime(cell.rows[0].check_in)}–{cell.rows[cell.rows.length - 1].check_out ? cell.exitPending ? 'Pendiente' : argentinaTime(cell.rows[cell.rows.length - 1].check_out!) : '…'}</span>}
+      {!mobile && <span className="block text-[9px] leading-4">{hasShift ? cell.exitPending ? 'Salida pendiente' : cell.exitReview ? 'En revisión' : cell.needsReview ? 'Revisar cambio' : cell.lateMinutes ? '+' + cell.lateMinutes + 'm' : cell.unscheduled ? 'Sin horario' : 'A tiempo' : holiday ? 'Feriado' : cell.isDayOff ? 'Franco' : 'Sin marca'}</span>}
       {cell.open && !mobile && <span className="block text-[9px]">En curso</span>}
     </button>;
   }
@@ -241,7 +241,7 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
       <span>🟩 Menos de {rules.yellow} min</span><span>🟨 {rules.yellow}–{rules.red - 1} min tarde</span>
       <span>🟥 Desde {rules.red} min tarde</span><span>🟪 Feriado</span><span>Gris · Sin marca o sin horario</span>
     </div>
-    <p className="text-xs text-slate-500">La tardanza se acumula por cada entrada prevista. Salir después de hora no la compensa. Las horas incluyen fichajes en curso hasta el momento actual.</p>
+    <p className="text-xs text-slate-500">La tardanza se acumula por cada entrada prevista. Salir después de hora no la compensa. Las horas incluyen fichajes en curso hasta el momento actual. Las salidas no informadas no suman horas; las salidas en revisión son provisorias.</p>
     <p className="text-xs text-slate-500">Se aplican los cambios de turno aprobados en sus fechas específicas. Para los demás días se usa el horario semanal vigente. Horario de Buenos Aires.</p>
     {holidayError && <p role="alert" className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">{holidayError} Los días aún pueden consultarse, pero el violeta no está disponible.</p>}
     {settingsMessage && <p role="status" className="text-sm text-slate-600">{settingsMessage}</p>}
@@ -263,7 +263,7 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
       {selectedCell.swapped && <p className="text-xs text-slate-600">Cambio de turno aprobado aplicado a esta fecha.</p>}
       {selectedCell.needsReview && <p role="alert" className="text-xs text-amber-800">Hay cambios incompletos o superpuestos. Revisá las solicitudes; la tardanza de este día queda sin calcular.</p>}
       <p className="text-sm text-slate-600">Previsto: {selectedCell.slots.map(slot => slot.label).join(' / ') || (selectedCell.isDayOff ? 'Franco' : 'Sin horario laboral definido')}</p>
-      {selectedCell.rows.map(shift => <p key={shift.id} className="text-sm text-slate-600 tabular-nums">Ingreso {argentinaTime(shift.check_in)} · Egreso {shift.check_out ? argentinaTime(shift.check_out) : 'En curso'}</p>)}
+      {selectedCell.rows.map(shift => <p key={shift.id} className="text-sm text-slate-600 tabular-nums">Ingreso {argentinaTime(shift.check_in)} · Egreso {shift.status === 'salida no informada' ? 'Salida no informada' : shift.check_out ? argentinaTime(shift.check_out) : 'En curso'} · {shift.status}</p>)}
       {!selectedCell.rows.length && <p className="text-sm text-slate-500">{selectedCell.isDayOff ? 'Día de descanso (Franco).' : 'Sin fichajes para este día.'}</p>}
       <p className="text-sm font-semibold text-slate-900 tabular-nums">{minutesAsHours(selectedCell.workedMinutes)} horas · {selectedCell.lateMinutes} minutos tarde</p>
       {selectedCell.unscheduled && !selectedCell.needsReview && <p className="text-xs text-amber-800">Hay fichajes, pero falta un horario previsto para calcular la tardanza.</p>}
@@ -307,3 +307,4 @@ export function AttendanceCalendar({ employees, schedules, currentUser, now }: P
     <p className="text-[11px] text-slate-500">Feriados públicos nacionales y, cuando la fuente los informa, provinciales AR-B. Se excluyen días no laborables, bancarios, escolares y asuetos exclusivos del sector público. Fuente: Nager.Date.</p>
   </div>;
 }
+

@@ -132,7 +132,10 @@ export function summarizeDay(key: string, shifts: CalendarShift[], schedules: Ca
     const [slot] = available.splice(index, 1);
     lateMinutes += Math.max(0, Math.floor((actual - slot.start) / 60000));
   }
+  const missingExit = (shift: CalendarShift) => shift.status === 'salida no informada' || (!shift.check_out && now >= dateAt(moveDate(argentinaDateKey(new Date(new Date(shift.check_in).getTime() - 4 * 3600000)), 1), '04:00').getTime());
+  const exitReview = rows.some(shift => missingExit(shift) || shift.status === 'en revisión');
   const intervals = rows.flatMap(shift => {
+    if (missingExit(shift)) return [];
     const start = new Date(shift.check_in).getTime();
     const end = shift.check_out ? new Date(shift.check_out).getTime() : now;
     return Number.isFinite(end) && end > start ? [[start, Math.min(end, now)]] : [];
@@ -144,8 +147,8 @@ export function summarizeDay(key: string, shifts: CalendarShift[], schedules: Ca
   }
   return {
     isDayOff: !effective.review && slots.length === 0 && (scheduleFor(key, schedules)?.is_off === true || effective.changed),
-    rows, slots, lateMinutes: effective.review ? 0 : lateMinutes, swapped: effective.changed, needsReview: effective.review, workedMinutes: Math.floor(elapsed / 60000),
-    open: rows.some(row => !row.check_out), unscheduled: rows.length > 0 && (slots.length === 0 || effective.review)
+    rows, slots, lateMinutes: effective.review ? 0 : lateMinutes, swapped: effective.changed, needsReview: effective.review || exitReview, exitPending: rows.some(missingExit), exitReview: rows.some(shift => shift.status === 'en revisión'), workedMinutes: Math.floor(elapsed / 60000),
+    open: rows.some(row => !row.check_out && !missingExit(row)), unscheduled: rows.length > 0 && (slots.length === 0 || effective.review)
   };
 }
 export function attendanceTone(lateMinutes: number, rules: CalendarRules) {
@@ -181,3 +184,4 @@ export function selectPunctualityShift(shifts: CalendarShift[], now: Date, sched
   return eligible.find(shift => shiftDay(shift, schedules, context) === today ||
     (!!shift.check_out && argentinaDateKey(new Date(shift.check_out)) === today));
 }
+

@@ -6,10 +6,11 @@ interface ClockInButtonProps {
   onClockOut: () => void;
   isClockedIn: boolean;
   isLoading?: boolean;
+  blocked?: boolean;
   startTime?: string | null;
 }
 
-export const ClockInButton: React.FC<ClockInButtonProps> = ({ onClockIn, onClockOut, isClockedIn, isLoading, startTime }) => {
+export const ClockInButton: React.FC<ClockInButtonProps> = ({ onClockIn, onClockOut, isClockedIn, isLoading, startTime, blocked }) => {
   const [hoverIn, setHoverIn] = useState(false);
   const [hoverOut, setHoverOut] = useState(false);
 
@@ -21,11 +22,11 @@ export const ClockInButton: React.FC<ClockInButtonProps> = ({ onClockIn, onClock
         {/* Ingreso Button */}
         <button
           onClick={onClockIn}
-          disabled={isLoading || isClockedIn}
+          disabled={blocked || isLoading || isClockedIn}
           onMouseEnter={() => setHoverIn(true)}
           onMouseLeave={() => setHoverIn(false)}
           className={`
-            w-full min-w-0 h-[68px] rounded-[10px] flex gap-2 items-center justify-center px-2 sm:px-4 border 
+            disabled:opacity-50 w-full min-w-0 h-[68px] rounded-[10px] flex gap-2 items-center justify-center px-2 sm:px-4 border 
             transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500
             ${isClockedIn ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400' : 'bg-emerald-600 text-white hover:bg-emerald-700 border-emerald-600'}
             ${isLoading ? 'cursor-wait' : ''}
@@ -45,11 +46,11 @@ export const ClockInButton: React.FC<ClockInButtonProps> = ({ onClockIn, onClock
         {/* Egreso Button */}
         <button
           onClick={onClockOut}
-          disabled={isLoading || !isClockedIn}
+          disabled={blocked || isLoading || !isClockedIn}
           onMouseEnter={() => setHoverOut(true)}
           onMouseLeave={() => setHoverOut(false)}
           className={`
-            w-full min-w-0 h-[68px] rounded-[10px] flex gap-2 items-center justify-center px-2 sm:px-4 border 
+            disabled:opacity-50 w-full min-w-0 h-[68px] rounded-[10px] flex gap-2 items-center justify-center px-2 sm:px-4 border 
             transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500
             ${!isClockedIn ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400' : 'bg-slate-900 text-white hover:bg-slate-800 border-slate-900'}
             ${isLoading ? 'cursor-wait' : ''}

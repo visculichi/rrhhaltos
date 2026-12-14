@@ -1,3 +1,4 @@
+import { ExitRegularization, useExitRegularization, OMISSION_TYPE, exitCutoff } from './ExitRegularization';
 import React, { useState, useEffect, useRef, memo, useCallback } from 'react';
 import {
   Home,
@@ -407,6 +408,9 @@ export const App: React.FC = () => {
   const [isClocking, setIsClocking] = useState(false);
   const [myCheckInTime, setMyCheckInTime] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const exitWorkflow = useExitRegularization(currentUser, currentTime);
+  const [exitLaunch, setExitLaunch] = useState(0);
+  useEffect(() => setExitLaunch(0), [activeTab]);
 
   const [officeLocation, setOfficeLocation] = useState({ lat: -34.6037, lng: -58.3816, radius: 100 });
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -879,6 +883,7 @@ export const App: React.FC = () => {
 
     shifts.forEach(s => {
       const cin = new Date(s.check_in);
+      if (s.status === 'salida no informada') return;
       const cout = s.check_out ? new Date(s.check_out) : null;
       if (!cout) return;
 
@@ -1001,7 +1006,7 @@ export const App: React.FC = () => {
 
       const rows = data.map(s => {
         const cin = new Date(s.check_in);
-        const cout = s.check_out ? new Date(s.check_out) : null;
+        const cout = s.check_out && s.status !== 'salida no informada' ? new Date(s.check_out) : null;
         let duration = '--';
         if (cout) {
           const diff = (cout.getTime() - cin.getTime()) / 3600000;
@@ -1013,7 +1018,7 @@ export const App: React.FC = () => {
           Ingreso: cin.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           Egreso: cout ? cout.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--',
           Estado: s.status,
-          Total: duration
+          Total: s.status === 'en revisión' ? duration + ' (provisorias)' : duration
         };
       });
 
@@ -1223,6 +1228,11 @@ export const App: React.FC = () => {
 
   const handleClockAction = async (type: 'in' | 'out') => {
     if (isClocking || !currentUser?.id) return;
+    await exitWorkflow.refresh();
+    if (exitWorkflow.loading || exitWorkflow.error || exitWorkflow.pending.length || (myCheckInTime && exitCutoff(myCheckInTime).getTime() <= Date.now())) {
+      addToast('Salida no informada', 'Regularizá tu salida desde Solicitudes antes de volver a fichar.', 'warning');
+      setActiveTab(Tab.REQUESTS); return;
+    }
     if (type === 'in' && isClockedIn) return;
     if (type === 'out' && !isClockedIn) return;
 
@@ -1269,7 +1279,8 @@ export const App: React.FC = () => {
       const dateStr = now.toLocaleDateString('es-AR');
 
       if (type === 'in') {
-        await supabase.from('shifts').insert([{ user_id: currentUser.id, check_in: now.toISOString(), status: 'en curso' }]);
+        const { error: clockError } = await supabase.from('shifts').insert([{ user_id: currentUser.id, check_in: now.toISOString(), status: 'en curso' }]);
+        if (clockError) throw clockError;
         await supabase.from('profiles').update({ status: 'presente' }).eq('id', currentUser.id);
         setIsClockedIn(true);
         setMyCheckInTime(now.toISOString());
@@ -1296,7 +1307,8 @@ export const App: React.FC = () => {
           .maybeSingle();
 
         if (openShift) {
-          await supabase.from('shifts').update({ check_out: now.toISOString(), status: 'completo' }).eq('id', openShift.id);
+          const { error: clockError } = await supabase.from('shifts').update({ check_out: now.toISOString(), status: 'completo' }).eq('id', openShift.id);
+          if (clockError) throw clockError;
         }
         await supabase.from('profiles').update({ status: 'ausente' }).eq('id', currentUser.id);
         setIsClockedIn(false);
@@ -2077,7 +2089,8 @@ export const App: React.FC = () => {
               <section className="bg-white border border-slate-200 rounded-[10px] overflow-hidden">
               <div className="p-4 sm:p-5 text-center"><h1 className="text-2xl font-semibold text-midnight tracking-tight mb-1">Registro de Ingreso</h1><p className="text-[13px] text-slate-500 max-w-md mx-auto normal-case">El sistema validará tu ubicación actual para permitir el registro de entrada o salida del local.</p></div>
               <div className="px-4 sm:px-5 pb-5">
-                <ClockInButton onClockIn={() => handleClockAction('in')} onClockOut={() => handleClockAction('out')} isClockedIn={isClockedIn} isLoading={isClocking} startTime={myCheckInTime} />
+                <ExitRegularization mode="checkin" workflow={exitWorkflow} user={currentUser} employees={employees} credential={loginPin} onChanged={async () => { await fetchEmployees(); if (currentUser?.id !== 'master-admin') await fetchMyShifts(currentUser!.id!); await loadInitialData(currentUser!); }} onRequests={() => setActiveTab(Tab.REQUESTS)} />
+                <ClockInButton blocked={exitWorkflow.pending.length > 0 || !!exitWorkflow.error || exitWorkflow.loading} onClockIn={() => handleClockAction('in')} onClockOut={() => handleClockAction('out')} isClockedIn={isClockedIn} isLoading={isClocking} startTime={myCheckInTime} />
                 <div className="w-full mt-5 pt-4 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-x-5 gap-y-4">
                   <div className="min-w-0 flex items-center gap-3">
                     <div className="w-8 h-8 shrink-0 bg-slate-100 text-slate-600 rounded-lg flex items-center justify-center"><Radar size={16} /></div>
@@ -2135,7 +2148,7 @@ export const App: React.FC = () => {
                 <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap justify-between items-center gap-3"><div className="flex items-center gap-4"><History size={20} className="text-midnight" /><h2 className="text-sm font-bold text-midnight normal-case">Historial reciente</h2></div>{(currentUser?.role === 'admin' || currentUser?.role === 'manager') && <div className="flex items-center gap-2 bg-white px-3 h-[38px] max-w-full rounded-lg border border-slate-200"><span className="text-[10px] font-medium normal-case tracking-wide text-slate-500">Gestionar:</span><select className="min-w-0 max-w-[180px] bg-transparent text-[13px] font-medium text-slate-900 outline-none cursor-pointer" value={historySelectedUserId} onChange={(e) => setHistorySelectedUserId(e.target.value)}>{employees.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></div>}</div>
                 <div className="divide-y divide-slate-100">
                   {myShifts.length > 0 ? myShifts.map((shift) => (
-                    <div key={shift.id} className="px-5 py-4 flex flex-col xl:flex-row items-center justify-between hover:bg-slate-50/50 transition-colors gap-4"><div className="flex items-center gap-3 w-full xl:w-auto min-w-0"><div className={`w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-sm font-bold uppercase ${shift.status?.includes('manual') ? 'bg-amber-50 text-amber-800' : shift.status === 'completo' ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-800'}`}>{shift.status?.includes('manual') ? <AlertCircle size={20} /> : shift.status === 'completo' ? <History size={20} /> : <Clock size={20} />}</div><div className="min-w-0"><p className="font-semibold text-midnight text-[13px] sm:text-sm leading-5 tracking-tight whitespace-normal first-letter:uppercase">{new Date(shift.check_in).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' })}</p><p className="text-[10px] text-slate-500 font-bold normal-case tracking-widest mt-0.5">{shift.status}</p></div></div><div className="grid grid-cols-2 sm:flex items-center justify-between sm:justify-end gap-3 sm:gap-6 w-full xl:w-auto flex-1 min-w-0"><div className="text-right"><span className="text-[8px] text-slate-500 normal-case block font-bold mb-0.5 tracking-wider">Ingreso</span><span className="font-mono text-sm text-midnight tabular-nums font-bold">{new Date(shift.check_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}Hs</span></div><div className="text-right"><span className="text-[8px] text-slate-500 normal-case block font-bold mb-0.5 tracking-wider">Egreso {shift.status?.includes('manual') ? "(Manual)" : ""}</span><span className="font-mono text-sm text-midnight tabular-nums font-bold">{shift.check_out ? `${new Date(shift.check_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}hs` : "--:--"}</span></div>{(currentUser?.role === 'admin' || currentUser?.role === 'manager') && <div className="col-span-2 flex items-center justify-end gap-2 sm:pl-4 sm:border-l border-slate-100"><button onClick={() => { setEditingShift(shift); setShowEditShiftModal(true); }} className="p-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"><Pencil size={18} /></button><button onClick={() => setConfirmDelete({ isOpen: true, id: shift.id, name: 'este registro de asistencia', type: 'shift' })} className="p-2 text-red-800 hover:bg-red-50 rounded-lg transition-colors"><Trash2 size={18} /></button></div>}</div></div>
+                    <div key={shift.id} className="px-5 py-4 flex flex-col xl:flex-row items-center justify-between hover:bg-slate-50/50 transition-colors gap-4"><div className="flex items-center gap-3 w-full xl:w-auto min-w-0"><div className={`w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-sm font-bold uppercase ${shift.status?.includes('manual') ? 'bg-amber-50 text-amber-800' : shift.status === 'completo' ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-800'}`}>{shift.status?.includes('manual') ? <AlertCircle size={20} /> : shift.status === 'completo' ? <History size={20} /> : <Clock size={20} />}</div><div className="min-w-0"><p className="font-semibold text-midnight text-[13px] sm:text-sm leading-5 tracking-tight whitespace-normal first-letter:uppercase">{new Date(shift.check_in).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' })}</p><p className="text-[10px] text-slate-500 font-bold normal-case tracking-widest mt-0.5">{shift.status}</p></div></div><div className="grid grid-cols-2 sm:flex items-center justify-between sm:justify-end gap-3 sm:gap-6 w-full xl:w-auto flex-1 min-w-0"><div className="text-right"><span className="text-[8px] text-slate-500 normal-case block font-bold mb-0.5 tracking-wider">Ingreso</span><span className="font-mono text-sm text-midnight tabular-nums font-bold">{new Date(shift.check_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}Hs</span></div><div className="text-right"><span className="text-[8px] text-slate-500 normal-case block font-bold mb-0.5 tracking-wider">Egreso {shift.status?.includes('manual') ? "(Manual)" : ""}</span><span className="font-mono text-sm text-midnight tabular-nums font-bold">{shift.check_out && shift.status !== 'salida no informada' ? `${new Date(shift.check_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}hs` : "--:--"}</span></div>{(currentUser?.role === 'admin' || currentUser?.role === 'manager') && <div className="col-span-2 flex items-center justify-end gap-2 sm:pl-4 sm:border-l border-slate-100"><button onClick={() => { setEditingShift(shift); setShowEditShiftModal(true); }} className="p-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"><Pencil size={18} /></button><button onClick={() => setConfirmDelete({ isOpen: true, id: shift.id, name: 'este registro de asistencia', type: 'shift' })} className="p-2 text-red-800 hover:bg-red-50 rounded-lg transition-colors"><Trash2 size={18} /></button></div>}</div></div>
                   )) : <div className="min-h-[150px] px-5 py-6 flex flex-col items-center justify-center text-center"><Clock size={24} className="mx-auto text-slate-500 mb-3" /><p className="text-[13px] text-slate-500 normal-case">Aún no hay registros para mostrar</p></div>}
                 </div>
               </div>
@@ -2218,7 +2231,8 @@ export const App: React.FC = () => {
         {activeTab === Tab.REQUESTS && (
           <div className="p-4 sm:p-6 lg:p-8 h-full overflow-y-auto no-scrollbar animate-in slide-in-from-bottom duration-700">
             <div className="flex flex-wrap justify-between items-center gap-4 mb-6"><div><h1 className="text-2xl font-semibold text-midnight tracking-tight mb-1">Gestión de Trámites</h1><p className="text-[13px] text-slate-500 normal-case">Vacaciones, cambios y licencias médicas</p></div><button onClick={() => setShowAddRequest(true)} className="h-[38px] px-4 bg-midnight text-white rounded-lg flex items-center gap-2 text-[13px] hover:bg-slate-800 transition-colors"><FilePlus size={22} /> <span className="font-bold normal-case">Nueva gestión</span></button></div>
-            <div className="space-y-3 pb-8">{requests.filter(req => { if (currentUser?.role === 'admin' || currentUser?.role === 'manager') return true; if (String(req.userId) === String(currentUser?.id)) return true; if (String(req.peerId) === String(currentUser?.id)) return true; return false; }).map(req => (<RequestItem key={req.id} req={req} currentUser={currentUser} hasPermission={hasPermission} handlePeerAccept={handlePeerAccept} handlePeerReject={handlePeerReject} handleApproveRequest={handleApproveRequest} openDeleteRequestModal={(id) => setConfirmDelete({ isOpen: true, id, name: 'esta solicitud', type: 'request' })} setRejectingRequestId={setRejectingRequestId} setApprovingMedicalRequestId={setApprovingMedicalRequestId} />))}</div>
+            <ExitRegularization launchToken={exitLaunch} mode="requests" workflow={exitWorkflow} user={currentUser} employees={employees} credential={loginPin} onChanged={async () => { await fetchEmployees(); if (currentUser?.id !== 'master-admin') await fetchMyShifts(currentUser!.id!); await loadInitialData(currentUser!); }} onRequests={() => setActiveTab(Tab.REQUESTS)} />
+            <div className="space-y-3 pb-8">{requests.filter(req => req.type !== OMISSION_TYPE).filter(req => { if (currentUser?.role === 'admin' || currentUser?.role === 'manager') return true; if (String(req.userId) === String(currentUser?.id)) return true; if (String(req.peerId) === String(currentUser?.id)) return true; return false; }).map(req => (<RequestItem key={req.id} req={req} currentUser={currentUser} hasPermission={hasPermission} handlePeerAccept={handlePeerAccept} handlePeerReject={handlePeerReject} handleApproveRequest={handleApproveRequest} openDeleteRequestModal={(id) => setConfirmDelete({ isOpen: true, id, name: 'esta solicitud', type: 'request' })} setRejectingRequestId={setRejectingRequestId} setApprovingMedicalRequestId={setApprovingMedicalRequestId} />))}</div>
           </div>
         )}
 
@@ -2457,7 +2471,7 @@ export const App: React.FC = () => {
               <button onClick={() => setShowAddRequest(false)} className="p-3 hover:bg-slate-200 rounded-lg transition-colors"><X size={24} /></button>
             </div>
             <div className="p-5 space-y-4 max-h-[65vh] overflow-y-auto no-scrollbar">
-              <div className="min-w-0"><label className="text-xs normal-case font-semibold tracking-normal text-slate-500 mb-1.5 block">Tipo de trámite</label><div className="grid grid-cols-1 sm:grid-cols-3 gap-3">{['vacaciones', 'licencia médica', 'cambio de turno'].map(t => (<button key={t} onClick={() => setNewRequest({ ...newRequest, type: t as any })} className={`h-[38px] px-2 rounded-lg text-xs font-semibold uppercase tracking-normal transition-all border ${newRequest.type === t ? 'bg-midnight text-white border-midnight ' : 'bg-white text-slate-500 border-slate-100 hover:border-slate-300'}`}>{t}</button>))}</div></div>
+              <div className="min-w-0"><label className="text-xs normal-case font-semibold tracking-normal text-slate-500 mb-1.5 block">Tipo de trámite</label><div className="grid grid-cols-1 sm:grid-cols-3 gap-3">{['vacaciones', 'licencia médica', 'cambio de turno', OMISSION_TYPE].map(t => (<button key={t} onClick={() => { if (t === OMISSION_TYPE) { if (!exitWorkflow.pending.length) { addToast('Salidas', 'No tenés salidas pendientes de regularización.', 'info'); return; } setShowAddRequest(false); setExitLaunch(n => n + 1); } else setNewRequest({ ...newRequest, type: t as any }); }} className={`h-[38px] px-2 rounded-lg text-xs font-semibold uppercase tracking-normal transition-all border ${newRequest.type === t ? 'bg-midnight text-white border-midnight ' : 'bg-white text-slate-500 border-slate-100 hover:border-slate-300'}`}>{t === OMISSION_TYPE ? 'Regularizar salida no informada' : t}</button>))}</div></div>
               {newRequest.type === 'vacaciones' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 animate-in fade-in">
                   <div className="min-w-0"><label className="text-xs normal-case font-semibold tracking-normal text-slate-500 mb-1.5 block">Desde</label><input type="date" className="block box-border appearance-none w-full min-w-0 max-w-full h-[38px] bg-white border border-slate-300 rounded-lg px-3 text-[13px] font-semibold text-midnight outline-none focus:ring-2 ring-slate-200" onChange={e => setNewRequest({ ...newRequest, metadata: { ...newRequest.metadata, startDate: e.target.value, totalDays: calculateTotalDays(e.target.value, newRequest.metadata.endDate) } })} /></div>
@@ -2643,3 +2657,4 @@ export const App: React.FC = () => {
     </Layout>
   );
 };
+

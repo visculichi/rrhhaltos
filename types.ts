@@ -65,7 +65,7 @@ export interface Employee {
   permissions: UserPermissions;
 }
 
-export type RequestType = 'vacaciones' | 'licencia médica' | 'cambio de turno';
+export type RequestType = 'vacaciones' | 'licencia médica' | 'cambio de turno' | 'regularizar salida';
 
 export interface Request {
   id: string;
